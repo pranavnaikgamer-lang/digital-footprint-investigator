@@ -113,7 +113,7 @@ def fetch_page(value):
         target = p.path or '/'
         if p.query:
             target += '?' + p.query
-        headers = {'Host': p.netloc, 'User-Agent': 'DigitalFootprintInvestigator/3.0',
+        headers = {'Host': p.netloc, 'User-Agent': 'DigitalFootprintInvestigator/3.2',
                    'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.1',
                    'Accept-Encoding': 'identity'}
         # The validated address is pinned, while TLS verifies the original host.
@@ -322,8 +322,8 @@ def inspect_security(page, soup):
             if not https:
                 status = 'Not applicable'
             elif value:
-                age = re.search(r'(?:^|;)\s*max-age\s*=\s*(\d+)', value, re.I)
-                if not age or int(age.group(1)) == 0:
+                age = re.search(r'(?:^|;)\s*max-age\s*=\s*([0-9]+)(?=\s*(?:;|$))', value, re.I)
+                if not age or not age.group(1).strip('0'):
                     status = 'Review value'
         elif name == 'X-Frame-Options':
             if not value and re.search(r'(?:^|;)\s*frame-ancestors\s+[^;]+', headers.get('content-security-policy', ''), re.I):
@@ -356,7 +356,42 @@ def inspect_security(page, soup):
 
 
 def analyze(url):
-    page = fetch_page(url)
+    return build_report(fetch_page(url))
+
+
+def demo_report():
+    """Exercise the real parser without DNS or network access."""
+    url = 'http://garden.example/'
+    return build_report({
+        'demo': True, 'url': url, 'status': 200, 'history': [],
+        'body': b"""<html lang="en"><head><title>Campus Garden</title>
+        <meta name="description" content="Student garden project"></head>
+        <body><a href="/projects">Projects</a><a href="/about">About</a>
+        <a href="https://club.example/">Garden club</a></body></html>""",
+        'headers': {'x-content-type-options': 'nosniff'},
+        'cookies': [parse_cookie('theme=light; SameSite=Lax', url)],
+        'html': True, 'truncated': False, 'seconds': 0,
+        'network': {'Hostname': 'garden.example', 'Connection': 'Offline demo'},
+        'certificate': None, 'analyzed_at': 'Offline example'
+    })
+
+
+def summary(report):
+    """Only fixed keys and counts. Never copy free text into this export."""
+    return {
+        'demo': bool(report.get('demo')),
+        'incomplete': bool(report['truncated'] or not report['html'] or report['status'] >= 400),
+        'internal_links': sum(r['Type'] == 'Internal' for r in report['links']),
+        'external_links': sum(r['Type'] == 'External' for r in report['links']),
+        'cookie_records': len(report['cookies']),
+        'cookies_to_review': sum(r['Observations'] != 'None' for r in report['cookies']),
+        'tracker_indicators': len(report['trackers']),
+        'redirects': len(report['history']),
+    }
+
+
+def build_report(page):
+    page = page.copy()
     body = page.pop('body')
     soup = BeautifulSoup(body, 'html.parser')
     metadata = page_metadata(soup, page['url'])
@@ -388,13 +423,13 @@ def main():
     import streamlit as st
     st.set_page_config(page_title='Digital Footprint Investigator', page_icon='🔍', layout='wide', initial_sidebar_state='expanded')
     st.markdown('\n<style>\n.stApp {background: radial-gradient(ellipse at 85% 0%, #12334b 0%, transparent 36%), #0a1220; color:#e5edf7;}\n[data-testid="stHeader"] {background:transparent;}\n[data-testid="stSidebar"] {background:#101d2e; border-right:1px solid #24374b;}\n.stApp [data-testid="stMarkdownContainer"] p, .stApp label, .stApp h1, .stApp h2, .stApp h3 {color:#e5edf7;}\n[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {color:#b9cadd;}\n.block-container {max-width:1440px; padding-top:2.5rem; padding-bottom:3rem;}\n.dfi-hero {position:relative; overflow:hidden; padding:34px; border:1px solid #29465b; border-radius:22px; background:linear-gradient(115deg,#142b40,#102033 65%,#103b43); margin-bottom:24px;}\n.dfi-hero:after {content:\'\'; position:absolute; right:-35px; top:-100px; width:340px; height:340px; border-radius:50%; border:1px solid #3b887f55; box-shadow:0 0 0 30px #3b887f18,0 0 0 60px #3b887f11,0 0 0 90px #3b887f0a; pointer-events:none;}\n.dfi-kicker {font-size:11px; font-weight:800; letter-spacing:2.4px; color:#59e2cb; text-transform:uppercase;}\n.dfi-hero h1 {font-size:clamp(28px,4vw,46px); line-height:1.12; margin:12px 0; letter-spacing:-1.7px; color:#f4f9ff!important; max-width:800px;}\n.dfi-hero p {color:#a8bed2!important; font-size:15px; max-width:650px; margin:0 0 18px;}\n.dfi-chip {display:inline-block; border:1px solid #36625f; border-radius:100px; padding:6px 12px; font-size:11px; color:#8cebd9; margin-right:6px; background:#183c4055;}\n[data-testid="stForm"] {border:1px solid #2b4055; border-radius:16px; padding:20px; background:#111f30;}\n[data-testid="stMetric"] {border:1px solid #2a4055; background:linear-gradient(145deg,#17283c,#101c2b); border-radius:14px; padding:16px; min-height:105px;}\n[data-testid="stMetricValue"] {color:#69e5cf; font-weight:700; font-size:clamp(22px,2.5vw,32px);}\n[data-testid="stMetricLabel"] {color:#b3c6d9;}\n[data-testid="stBaseButton-primary"], .stFormSubmitButton button {background:#54d9c3!important; color:#092220!important; border:0!important; border-radius:10px!important; font-weight:700;}\n.stFormSubmitButton button p {color:#092220!important;}\n.stButton button,.stDownloadButton button {border-radius:10px;}\n[data-baseweb="tab-list"] {gap:8px; flex-wrap:wrap; background:#111d2c; padding:8px; border-radius:12px;}\n[data-baseweb="tab"] {border-radius:8px; padding:10px 12px; color:#aebfd1;}\n[data-baseweb="tab"][aria-selected="true"] {background:#20413f; color:#7af2d9;}\n[data-testid="stDataFrame"] {border:1px solid #2b4055; border-radius:12px; overflow:hidden;}\n.dfi-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:20px 0;}\n.dfi-feature {border:1px solid #263c50; background:#111f30; padding:20px; border-radius:14px; min-height:120px;}\n.dfi-feature b {display:block;color:#e5edf7;font-size:16px;margin:8px 0;}\n.dfi-feature span {color:#9fb3c8;font-size:13px;line-height:1.5;}\n.dfi-feature i {color:#59e2cb;font-style:normal;font-size:12px;font-weight:700;letter-spacing:1px;}\n.dfi-section {font-size:11px; font-weight:800; letter-spacing:2px; color:#59e2cb; margin:20px 0 4px;}\n</style>\n', unsafe_allow_html=True)
-    st.markdown('<div class="dfi-hero"><div class="dfi-kicker">DFI / Web intelligence workspace</div><h1>Digital Footprint Investigator</h1><p>Explore the public-facing metadata, network information, technology and security configuration of a website in one workspace.</p><span class="dfi-chip">● Passive inspection</span><span class="dfi-chip">Single-page analysis</span><span class="dfi-chip">v3.1 UI</span></div>', unsafe_allow_html=True)
+    st.markdown('<div class="dfi-hero"><div class="dfi-kicker">DFI / Web intelligence workspace</div><h1>Digital Footprint Investigator</h1><p>Explore the public-facing metadata, network information, technology and security configuration of a website in one workspace.</p><span class="dfi-chip">● Passive inspection</span><span class="dfi-chip">Single-page analysis</span><span class="dfi-chip">v3.2</span></div>', unsafe_allow_html=True)
     with st.sidebar:
         st.markdown('### ◈ DFI Workspace')
         st.caption('PASSIVE WEB INTELLIGENCE')
         st.write('Analyze a public webpage you own or are permitted to inspect. No login, port scanning or exploitation.')
         st.info('Single-page snapshot. Results are observations, not a vulnerability assessment.')
-        st.caption('Version 3.1 · Interface refresh')
+        st.caption('Version 3.2 · Privacy review')
         st.markdown('**Features**')
         st.markdown('Website metadata · Links · Network & TLS · Technologies · Trackers · Security · Cookies · Export')
         if st.button('Clear current report'):
@@ -402,14 +437,16 @@ def main():
     st.markdown('<div class="dfi-section">01 / START INVESTIGATION</div>', unsafe_allow_html=True)
     with st.form('website_form'):
         url = st.text_input('Website URL', placeholder='https://example.com')
-        submitted = st.form_submit_button('Analyze website', type='primary', use_container_width=True)
+        submitted = st.form_submit_button('Analyze website', type='primary', width='stretch')
+    if st.button('Try offline demo'):
+        st.session_state['report'] = demo_report()
     if submitted:
         st.session_state.pop('report', None)
         try:
             with st.spinner('Fetching public website information...'):
                 st.session_state['report'] = analyze(url)
-        except (ValueError, OSError, urllib3.exceptions.HTTPError) as exc:
-            st.error(f'Analysis failed: {exc}')
+        except (ValueError, OSError, urllib3.exceptions.HTTPError):
+            st.error('Could not load the page. Check the public URL, connection and certificate. Private addresses are blocked.')
     report = st.session_state.get('report')
     if report is None:
         st.markdown('<div class="dfi-section">INVESTIGATION MODULES</div><div class="dfi-grid"><div class="dfi-feature"><i>01</i><b>Website intelligence</b><span>Page metadata and redirect history.</span></div><div class="dfi-feature"><i>02</i><b>Network & TLS</b><span>DNS addresses and certificate information.</span></div><div class="dfi-feature"><i>03</i><b>Link discovery</b><span>Explore internal and external references.</span></div><div class="dfi-feature"><i>04</i><b>Technology signals</b><span>Identify observable framework signatures.</span></div><div class="dfi-feature"><i>05</i><b>Privacy indicators</b><span>Review tracking references and cookie flags.</span></div><div class="dfi-feature"><i>06</i><b>Security & reports</b><span>Inspect response headers and export findings.</span></div></div>', unsafe_allow_html=True)
@@ -417,7 +454,9 @@ def main():
         return
     st.markdown('<div class="dfi-section">02 / INVESTIGATION RESULTS</div>', unsafe_allow_html=True)
     st.subheader('Analysis overview')
-    st.write('Final URL:', report['url'])
+    if report.get('demo'):
+        st.info('Offline demo · All data is fictional. No website was contacted.')
+    st.text('Final URL: ' + report['url'])
     if report['status'] >= 400:
         st.warning('The server returned an error response. Findings apply only to that response.')
     if not report['html']:
@@ -433,26 +472,38 @@ def main():
     columns[1].metric('Connection', 'HTTPS' if report['https'] else 'HTTP')
     columns[2].metric('Unique links', len(links))
     columns[3].metric('Tech indicators', len(report['technologies']))
-    columns[4].metric('Header checks met', f'{observed}/{len(applicable)}')
+    columns[4].metric('Headers present', f'{observed}/{len(applicable)}')
     st.caption(f"Fetch duration: {report['seconds']} s • Redirects: {len(report['history'])} • Header count is not a security score.")
     overview, network_tab, link_tab, tech_tab, tracker_tab, security_tab, cookies_tab, export_tab = st.tabs(
         ['Overview', 'Network & TLS', 'Links', 'Technologies', 'Trackers', 'Security', 'Cookies', 'Export'])
     with overview:
+        counts = summary(report)
+        st.subheader('Privacy review')
+        left, right = st.columns(2)
+        left.metric('Cookies to review', counts['cookies_to_review'])
+        right.metric('Tracking indicators', counts['tracker_indicators'])
+        if counts['cookies_to_review']:
+            st.write('Open Cookies to review each flag in light of what the cookie does.')
+        if counts['tracker_indicators']:
+            st.write('Check the listed providers against your privacy notice. A reference alone does not prove tracking.')
+        if not report['https']:
+            st.write('Use HTTPS before collecting any visitor data.')
+        st.caption('The Export tab includes a counts-only summary for sharing.')
         st.subheader('Website metadata')
         st.dataframe([{'Field': k, 'Value': ', '.join(v) if isinstance(v, list) else v or 'Not observed'}
-                      for k, v in report['metadata'].items()], hide_index=True, use_container_width=True)
+                      for k, v in report['metadata'].items()], hide_index=True, width='stretch')
         if report['history']:
             st.subheader('Redirect history')
-            st.dataframe(report['history'], hide_index=True, use_container_width=True)
+            st.dataframe(report['history'], hide_index=True, width='stretch')
     with network_tab:
         st.subheader('Network information')
         st.dataframe([{'Field': k, 'Value': ', '.join(v) if isinstance(v, list) else str(v)}
-                      for k, v in report['network'].items()], hide_index=True, use_container_width=True)
+                      for k, v in report['network'].items()], hide_index=True, width='stretch')
         st.caption('DNS results are A/AAAA addresses resolved by this machine. They may belong to a CDN or proxy, not the origin server.')
         st.subheader('TLS certificate information')
         if report['certificate']:
             st.dataframe([{'Field': k, 'Value': str(v) if v is not None else 'Not observed'}
-                          for k, v in report['certificate'].items()], hide_index=True, use_container_width=True)
+                          for k, v in report['certificate'].items()], hide_index=True, width='stretch')
         elif report['https']:
             st.info('HTTPS was verified, but certificate details were not available from the reused connection.')
         else:
@@ -466,14 +517,14 @@ def main():
         filtered = [row for row in links if (kind == 'All' or row['Type'] == kind)
                     and (search in row['Text'].lower() or search in row['URL'].lower())]
         if filtered:
-            st.dataframe(filtered, hide_index=True, use_container_width=True)
+            st.dataframe(filtered, hide_index=True, width='stretch')
         else:
             st.info('No matching links observed.')
         st.caption('Internal means the same hostname; links are not fetched. Up to 1,000 unique links.')
     with tech_tab:
         st.subheader('Technology indicators')
         if report['technologies']:
-            st.dataframe(report['technologies'], hide_index=True, use_container_width=True)
+            st.dataframe(report['technologies'], hide_index=True, width='stretch')
         else:
             st.info('No known technology signatures observed.')
         st.caption('Signature-based estimates can miss technologies or produce false positives.')
@@ -481,7 +532,7 @@ def main():
         st.subheader('Tracking and analytics indicators')
         st.metric('Known provider indicators', len({r['Provider'] for r in report['trackers']}))
         if report['trackers']:
-            st.dataframe(report['trackers'], hide_index=True, use_container_width=True)
+            st.dataframe(report['trackers'], hide_index=True, width='stretch')
         else:
             st.info('No known tracking resource hosts observed in the inspected HTML.')
         st.caption('A resource reference does not prove active tracking. No scripts are executed and no third-party resources are fetched.')
@@ -497,9 +548,9 @@ def main():
             {'Check': 'Selected security headers', 'Observation': f'{observed}/{len(applicable)} with expected presence or basic value'},
             {'Check': 'Server information headers', 'Observation': str(len(report['server_information'])) + ' observed'},
             {'Check': 'Cookie configuration', 'Observation': str(sum(r['Observations'] != 'None' for r in report['cookies'])) + ' records to review' if report['cookies'] else 'No cookies observed'},
-        ], hide_index=True, use_container_width=True)
+        ], hide_index=True, width='stretch')
         st.subheader('Security headers')
-        st.dataframe(header_rows, hide_index=True, use_container_width=True)
+        st.dataframe(header_rows, hide_index=True, width='stretch')
         st.caption('Missing headers or technology disclosure do not automatically mean a vulnerability.')
         st.subheader('Potential mixed content')
         if not report['https'] or not report['html']:
@@ -522,16 +573,19 @@ def main():
             b.metric('Secure attribute', sum(row['Secure'] for row in rows))
             c.metric('HttpOnly attribute', sum(row['HttpOnly'] for row in rows))
             d.metric('Valid explicit SameSite', sum(row['SameSite'] in ('Lax', 'Strict', 'None') for row in rows))
-            st.dataframe(rows, hide_index=True, use_container_width=True)
+            st.dataframe(rows, hide_index=True, width='stretch')
         else:
             st.info('No Set-Cookie records observed.')
         st.caption('Cookie values are never displayed or saved. Attributes depend on cookie purpose; JavaScript cookies are not inspected. Cookies are not replayed across redirects.')
     with export_tab:
         st.subheader('Download findings')
-        st.warning('Reports contain URLs and public response metadata. Review them before sharing.')
+        st.download_button('Counts only (JSON)', json.dumps(counts, indent=2),
+                           file_name='footprint_summary.json', mime='application/json', type='primary')
+        st.caption('Excludes URLs, hostnames, IPs, cookie names and page text.')
+        st.warning('Detailed exports below can include sensitive URLs and metadata. Review before sharing.')
         st.download_button('Full report (JSON)', json.dumps(report, indent=2, ensure_ascii=False),
                            file_name='footprint_report.json', mime='application/json')
-        st.download_button('Discovered links (CSV)', csv_export(links, ['Text', 'URL', 'Type']),
+        st.download_button('Filtered links (CSV)', csv_export(filtered, ['Text', 'URL', 'Type']),
                            file_name='footprint_links.csv', mime='text/csv')
         st.download_button('Tracking indicators (CSV)', csv_export(report['trackers'], ['Provider', 'Resource host']),
                            file_name='footprint_trackers.csv', mime='text/csv')
